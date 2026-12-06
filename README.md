@@ -1,56 +1,47 @@
-# 📦 Repositorio Central Inled (apt.inled.es)
+# Inled Package Repository (apt.inled.es)
 
-Repositorio oficial multi-distribución (APT / Pacman / DNF) para las aplicaciones de Inled y el ecosistema **Pulsar OS**.
+Multi-distribution package repository (APT, Pacman, DNF) for Inled applications and Pulsar OS.
 
----
+## Distribution Channels
 
-## 🌿 Canales de Distribución: `stable` y `unstable`
-
-El repositorio está estructurado en dos canales principales:
-
-| Canal | Descripción | APT (Debian/Ubuntu) | Pacman (Arch Linux) | DNF (Fedora/RHEL) |
+| Channel | Purpose | APT (Debian/Ubuntu) | Pacman (Arch Linux) | DNF (Fedora/RHEL) |
 |---|---|---|---|---|
-| **`stable`** | Versiones probadas y listas para producción | `deb https://apt.inled.es stable main` | `Server = https://apt.inled.es/arch/stable/$arch` | `baseurl=https://apt.inled.es/rpm/` |
-| **`unstable`** | Versiones en desarrollo continuo y pruebas | `deb https://apt.inled.es unstable main` | `Server = https://apt.inled.es/arch/unstable/$arch` | `baseurl=https://apt.inled.es/rpm/unstable/` |
+| `stable` | Tested production releases | `deb https://apt.inled.es stable main` | `Server = https://apt.inled.es/arch/stable/$arch` | `baseurl=https://apt.inled.es/rpm/` |
+| `unstable` | Development and testing builds | `deb https://apt.inled.es unstable main` | `Server = https://apt.inled.es/arch/unstable/$arch` | `baseurl=https://apt.inled.es/rpm/unstable/` |
 
----
+Repository signing key: `https://apt.inled.es/archive.key`
 
-## 🚀 Flujo de Trabajo (Workflow)
+## Release Workflow
 
 ```mermaid
 flowchart LR
-    A[Desarrollo en PKG] -->|Deploy a 'unstable'| B[apt.inled.es/unstable]
-    B -->|Compilar ISO de prueba con --branch unstable| C[ISO Unstable]
-    C -->|Pruebas satisfactorias| D[Promocionar a 'stable']
-    D -->|Deploy a 'stable'| E[apt.inled.es/stable]
-    E -->|Compilar ISO final con --branch stable| F[ISO Stable Oficial]
+    A[Build in PKG] -->|Deploy to unstable| B[apt.inled.es/unstable]
+    B -->|Build test ISO with --branch unstable| C[Unstable ISO]
+    C -->|Verified| D[Promote to stable]
+    D -->|Publish to stable| E[apt.inled.es/stable]
+    E -->|Build final ISO with --branch stable| F[Official Stable ISO]
 ```
 
-1. **Despliegue a Unstable:**
-   - Al compilar y desplegar un paquete desde el repositorio `PKG`, se selecciona la rama `unstable`.
-   - Se publica automáticamente en `apt.inled.es` bajo la rama `unstable`.
+1. **Deploy to `unstable`**: Packages built in `PKG` are published to the `unstable` channel.
+2. **Test on ISO**: Build a test ISO in `ISO` with `--branch unstable` to validate packages against `unstable`.
+3. **Promote to `stable`**:
+   - GitHub Actions in `PKG`: run `Promote Package to Stable`.
+   - CLI in `PKG`: `./promote-package.sh <package_name>`.
+   - GitHub Actions in `apt`: run `Promote Package (Unstable -> Stable)`.
+4. **Build release ISO**: Run the ISO build with `--branch stable`.
 
-2. **Pruebas con ISO Unstable:**
-   - En el repositorio `ISO`, se puede compilar una ISO seleccionando la rama `unstable`.
-   - El archivo generado llevará `unstable` en su nombre (ej: `pulsaros-unstable-debian-refind-0.3.iso`).
-   - La ISO vendrá configurada para consumir los paquetes desde el canal `unstable`.
+## Repository Scripts
 
-3. **Promoción a Stable:**
-   - Una vez comprobado que los paquetes funcionan correctamente, se promocionan a `stable`:
-     - Desde GitHub Actions en `PKG`: ejecutando el workflow **🌟 Promote Package to Stable**.
-     - Desde CLI en `PKG`: `./promote-package.sh <nombre_paquete>`.
-     - Desde GitHub Actions en `apt.inled.es`: ejecutando el workflow **Promote Package (Unstable -> Stable)**.
-   - Los paquetes se publican en el canal `stable`.
+- `./update-repo.sh`: Syncs and signs APT (`stable`, `unstable`), Arch (`stable`, `unstable`), and RPM repositories.
+- `./update-pacman-repo.sh`: Builds GPG-signed Pacman databases for `x86_64` and `aarch64`.
+- `./update-rpm-repo.sh`: Generates and signs DNF/YUM metadata.
+- `./promote-package.py <package>`: Promotes packages from `unstable` to `stable`.
+- `./generate-web-index.py`: Generates `public/index.html` and `packages.json` from `index.html.template`.
 
-4. **Compilación de ISO Stable:**
-   - En el repositorio `ISO`, se ejecuta el build con `--branch stable` para generar las imágenes oficiales finales (ej: `pulsaros-stable-debian-refind-0.3.iso`).
+## Hosting and Analytics
 
----
+The static repository (`public/`) is deployed to Cloudflare Pages (`inled-apt`).
 
-## 🛠️ Scripts y Herramientas
-
-- `./update-repo.sh`: Sincroniza y publica todos los repositorios APT (stable, unstable), Arch (stable, unstable) y RPM.
-- `./update-pacman-repo.sh`: Gestiona las bases de datos de Pacman firmadas con GPG para x86_64 y aarch64.
-- `./update-rpm-repo.sh`: Genera y firma los metadatos de DNF/YUM.
-- `./promote-package.py <nombre>`: Promociona paquetes existentes de `unstable` a `stable`.
-- `./generate-web-index.py`: Genera el catálogo web y `packages.json` con pestañas y filtros por rama.
+- `functions/_middleware.js`: Fail-open middleware that serves static repository files first and records aggregated download metrics asynchronously via `context.waitUntil` into Cloudflare D1 (`apt-db`).
+- `migrations/0000_init.sql`: Daily aggregated schema (`apt_machines_daily`, `apt_package_daily`, `apt_setup_daily`) without storing IP addresses or cookies.
+- `/login` and `/stats`: Admin-only dashboard protected with `ADMIN_PASSWORD`, `SESSION_SECRET`, and ALTCHA proof-of-work verification.

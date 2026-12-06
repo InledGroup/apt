@@ -359,7 +359,8 @@
 </head>
 <body>
     <div class="container">
-        <header>
+        <header style="position:relative;">
+            <a href="/login" style="position:absolute;top:0;right:0;display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:8px;border:1px solid #e2e8f0;background:#fff;color:#0f172a;font-size:0.82rem;font-weight:600;text-decoration:none;">Login</a>
             <img src="https://hosted.inled.es/inled-logo-full.png" alt="Inled Logo" class="logo">
             <p class="description">Official package repository for Inled applications and Pulsar OS.</p>
         </header>

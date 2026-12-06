@@ -237,22 +237,76 @@ function jsonRes(data, status = 200, extraHeaders = {}) {
 	});
 }
 
+async function sha256Hex(text) {
+	const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+	return Array.from(new Uint8Array(digest))
+		.map((b) => b.toString(16).padStart(2, '0'))
+		.join('');
+}
+
+async function hmacHex(secret, text) {
+	const key = await getHmacKey(secret);
+	const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(text));
+	return Array.from(new Uint8Array(sig))
+		.map((b) => b.toString(16).padStart(2, '0'))
+		.join('');
+}
+
+async function createAltchaChallenge(secret) {
+	const bytes = new Uint8Array(12);
+	crypto.getRandomValues(bytes);
+	const randSalt = Array.from(bytes)
+		.map((b) => b.toString(16).padStart(2, '0'))
+		.join('');
+	const expires = Math.floor(Date.now() / 1000) + 300;
+	const salt = `${randSalt}?expires=${expires}`;
+	const numArr = new Uint32Array(1);
+	crypto.getRandomValues(numArr);
+	const number = 1000 + (numArr[0] % 35000);
+	const challenge = await sha256Hex(`${salt}${number}`);
+	const signature = await hmacHex(secret, challenge);
+	return { algorithm: 'SHA-256', challenge, maxnumber: 50000, salt, signature };
+}
+
+async function verifyAltchaPayload(secret, payload) {
+	try {
+		let raw = payload;
+		try {
+			raw = atob(payload);
+		} catch {
+			// texto plano
+		}
+		const data = JSON.parse(raw);
+		if (!data || data.algorithm !== 'SHA-256' || typeof data.number !== 'number') return false;
+		const expMatch = String(data.salt || '').match(/expires=(\d+)/);
+		if (expMatch && Number(expMatch[1]) < Math.floor(Date.now() / 1000)) return false;
+		const expectedSig = await hmacHex(secret, data.challenge);
+		if (expectedSig !== data.signature) return false;
+		const expectedChallenge = await sha256Hex(`${data.salt}${data.number}`);
+		return expectedChallenge === data.challenge;
+	} catch {
+		return false;
+	}
+}
+
 function renderLoginHtml() {
 	return `<!DOCTYPE html>
-<html lang="es">
+<html lang="en">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>Acceso · apt.inled.es Stats</title>
+<title>Access · apt.inled.es</title>
 <style>
 :root{--bg:#f8fafc;--card:#fff;--border:#e2e8f0;--fg:#0f172a;--muted:#64748b;--primary:#0f172a;}
 *{box-sizing:border-box;margin:0;padding:0;}
 body{font-family:Inter,system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--fg);min-height:100vh;display:flex;align-items:center;justify-content:center;padding:1.5rem;}
-.card{width:100%;max-width:380px;background:var(--card);border:1px solid var(--border);border-radius:1rem;padding:2rem;box-shadow:0 4px 18px rgba(15,23,42,.05);}
+.card{width:100%;max-width:390px;background:var(--card);border:1px solid var(--border);border-radius:1rem;padding:2rem;box-shadow:0 4px 18px rgba(15,23,42,.05);}
 h1{font-size:1.15rem;text-align:center;margin-bottom:.35rem;}
 p{font-size:.85rem;color:var(--muted);text-align:center;margin-bottom:1.4rem;}
 label{display:block;font-size:.82rem;font-weight:600;margin-bottom:.35rem;}
-input{width:100%;padding:.65rem .8rem;border:1px solid var(--border);border-radius:.5rem;font-size:.95rem;margin-bottom:1rem;}
+input[type="password"]{width:100%;padding:.65rem .8rem;border:1px solid var(--border);border-radius:.5rem;font-size:.95rem;margin-bottom:1rem;}
+.altcha-wrap{display:flex;justify-content:center;margin-bottom:1rem;}
 button{width:100%;padding:.7rem;border:none;border-radius:.5rem;background:var(--primary);color:#fff;font-weight:600;cursor:pointer;}
+button:disabled{opacity:.6;cursor:not-allowed;}
 .err{margin-top:.9rem;padding:.65rem;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;border-radius:.5rem;font-size:.82rem;text-align:center;display:none;}
 .err.show{display:block;}
 .back{display:block;text-align:center;margin-top:1.1rem;font-size:.82rem;color:var(--muted);text-decoration:none;}
@@ -260,41 +314,51 @@ button{width:100%;padding:.7rem;border:none;border-radius:.5rem;background:var(-
 </head>
 <body>
 <div class="card">
-  <h1>apt.inled.es · Stats</h1>
-  <p>Introduce la contraseña de administrador.</p>
+  <h1>apt.inled.es · Access</h1>
+  <p>Enter your administrator password to continue.</p>
   <form id="f">
-    <label for="pw">Contraseña</label>
+    <label for="pw">Password</label>
     <input type="password" id="pw" required autofocus placeholder="••••••••" />
-    <button type="submit" id="btn">Entrar</button>
+    <div class="altcha-wrap">
+      <altcha-widget challenge="/api/altcha" auto="off" type="checkbox" name="altcha"></altcha-widget>
+    </div>
+    <button type="submit" id="btn">Sign in</button>
   </form>
   <div id="err" class="err"></div>
-  <a href="/" class="back">← Volver al repositorio</a>
+  <a href="/" class="back">← Back to repository</a>
 </div>
 <script>
 document.getElementById('f').addEventListener('submit', async function(e){
   e.preventDefault();
   var err = document.getElementById('err');
   err.classList.remove('show');
+  var altchaInput = document.querySelector('input[name="altcha"]');
+  if (!altchaInput || !altchaInput.value) {
+    err.textContent = 'Please complete the verification.';
+    err.classList.add('show');
+    return;
+  }
   var btn = document.getElementById('btn');
   btn.disabled = true;
   try {
     var r = await fetch('/api/login', {
       method:'POST',
       headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({ password: document.getElementById('pw').value })
+      body: JSON.stringify({ password: document.getElementById('pw').value, altchaToken: altchaInput.value })
     });
     if (r.ok) { location.href = '/stats'; return; }
     var d = await r.json();
-    err.textContent = d.error || 'Contraseña incorrecta';
+    err.textContent = d.error || 'Invalid credentials';
     err.classList.add('show');
   } catch {
-    err.textContent = 'Error de conexión';
+    err.textContent = 'Connection error';
     err.classList.add('show');
   } finally {
     btn.disabled = false;
   }
 });
 </script>
+<script src="https://stats.inled.es/altcha.min.js"></script>
 </body>
 </html>`;
 }
@@ -565,13 +629,22 @@ export async function onRequest(context) {
 		return new Response(renderLoginHtml(), { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
 	}
 
+	if (pathname === '/api/altcha' && request.method === 'GET') {
+		const secret = env.SESSION_SECRET || env.ADMIN_PASSWORD || '';
+		if (!secret) return jsonRes({ error: 'Not configured' }, 500);
+		return jsonRes(await createAltchaChallenge(secret));
+	}
+
 	if (pathname === '/api/login' && request.method === 'POST') {
 		try {
-			const { password } = await request.json();
-			if (!env.ADMIN_PASSWORD || password !== env.ADMIN_PASSWORD) {
-				return jsonRes({ error: 'Contraseña incorrecta' }, 401);
+			const { password, altchaToken } = await request.json();
+			const secret = env.SESSION_SECRET || env.ADMIN_PASSWORD || '';
+			if (!altchaToken || !(await verifyAltchaPayload(secret, altchaToken))) {
+				return jsonRes({ error: 'Verification failed' }, 403);
 			}
-			const secret = env.SESSION_SECRET || env.ADMIN_PASSWORD;
+			if (!env.ADMIN_PASSWORD || password !== env.ADMIN_PASSWORD) {
+				return jsonRes({ error: 'Invalid credentials' }, 401);
+			}
 			const token = await createSessionToken(secret);
 			return jsonRes(
 				{ success: true },
@@ -579,7 +652,7 @@ export async function onRequest(context) {
 				{ 'Set-Cookie': `${COOKIE_NAME}=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${MAX_AGE}` }
 			);
 		} catch {
-			return jsonRes({ error: 'Petición no válida' }, 400);
+			return jsonRes({ error: 'Invalid request' }, 400);
 		}
 	}
 

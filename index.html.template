@@ -355,6 +355,7 @@
             .package-ver-row { flex-direction: column; align-items: flex-start; gap: 8px; }
         }
     </style>
+    <script defer src="https://stats.inled.es/n.js" data-k="st_dd4129be73e37382887d02ba"></script>
 </head>
 <body>
     <div class="container">

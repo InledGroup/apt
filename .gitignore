@@ -8,3 +8,4 @@ __pycache__/
 *.pyc
 current_assets.txt
 packages.json.bak
+.wrangler/

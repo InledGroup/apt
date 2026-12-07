@@ -74,6 +74,8 @@ for dist in stable unstable forky rolling; do
                     asset_dist="forky"
                 elif [[ "$asset" == *"rolling"* ]]; then
                     asset_dist="rolling"
+                elif [[ "$asset" == *"unstable"* ]]; then
+                    asset_dist="unstable"
                 fi
 
                 if [ "$asset_dist" = "$dist" ]; then
@@ -116,14 +118,17 @@ for dist in stable unstable forky rolling; do
                 matching_debs+=("$deb")
             fi
         else # stable
-            if [[ "$filename" == *"deb13"* ]] || [[ "$filename" == *"stable"* ]]; then
-                matching_debs+=("$deb")
-            elif [[ "$filename" != *"deb14"* ]] && [[ "$filename" != *"rolling"* ]] && [[ "$filename" != *"unstable"* ]]; then
+            if [[ "$filename" != *"deb14"* ]] && [[ "$filename" != *"rolling"* ]] && [[ "$filename" != *"unstable"* ]]; then
                 matching_debs+=("$deb")
             fi
         fi
     done
     shopt -u nullglob
+
+    if [ "$dist" = "stable" ]; then
+        echo "Purging any leaked unstable packages from $dist_repo..."
+        aptly -config=aptly.conf repo remove "$dist_repo" 'Version (~ *unstable*)' || true
+    fi
 
     if [ ${#matching_debs[@]} -gt 0 ]; then
         # Purge existing versions of the matching packages from the repo first

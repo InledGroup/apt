@@ -84,15 +84,14 @@ async function recordAptRequest(db, env, request, pathname) {
 
 	// 1. Alta / configuración de repo (/archive.key, *.gpg, *.asc)
 	if (pathname === '/archive.key' || /\.(gpg|asc)$/i.test(pathname)) {
+		if (isBotUA(ua, request)) return;
 		const clientType = isPkgManagerUA(ua)
 			? detectManager(ua, pathname)
 			: /curl\//i.test(ua)
 				? 'curl'
 				: /wget\//i.test(ua)
 					? 'wget'
-					: isBotUA(ua, request)
-						? 'bot'
-						: 'browser';
+					: 'browser';
 		const refHost = parseRefererHost(request);
 		const fileName = pathname.split('/').pop() || 'archive.key';
 		await db
@@ -116,6 +115,12 @@ async function recordAptRequest(db, env, request, pathname) {
 		const manager = detectManager(ua, pathname);
 		const branch = detectBranch(pathname);
 		const machineHash = await anonHash(secret, `${ip}|${ua}|${day}`);
+		const seenMap = globalThis.__aptSeenMachines || (globalThis.__aptSeenMachines = new Map());
+		const seenKey = `${day}:${machineHash}:${manager}`;
+		const lastMem = seenMap.get(seenKey);
+		if (lastMem && now - lastMem < 600) return;
+		if (seenMap.size > 5000) seenMap.clear();
+		seenMap.set(seenKey, now);
 		await db
 			.prepare(
 				`INSERT INTO apt_machines_daily (day, machine_hash, manager, branch, country, updates_count, pkg_downloads, last_seen)
@@ -133,11 +138,11 @@ async function recordAptRequest(db, env, request, pathname) {
 	if (/\.(deb|rpm|pkg\.tar\.zst)$/i.test(pathname)) {
 		const filename = pathname.split('/').pop() || '';
 		if (!filename) return;
+		const isMgr = isPkgManagerUA(ua);
+		if (!isMgr && isBotUA(ua, request)) return;
 		const parsed = parsePackageFilename(filename);
 		const branch = detectBranch(pathname);
-		const isMgr = isPkgManagerUA(ua);
-		const isBot = !isMgr && isBotUA(ua, request);
-		const sourceType = isMgr ? 'pkg_manager' : isBot ? 'bot' : 'web_download';
+		const sourceType = isMgr ? 'pkg_manager' : 'web_download';
 
 		const stmts = [
 			db
@@ -674,9 +679,17 @@ export async function onRequest(context) {
 	if (pathname === '/api/stats') {
 		if (!(await isAuthed(request, env))) return jsonRes({ error: 'No autorizado' }, 401);
 		if (!env.DB) return jsonRes({ error: 'Base de datos apt-db no vinculada' }, 500);
+		const cache = typeof caches !== 'undefined' ? caches.default : null;
+		const cacheReq = new Request(url.toString(), { method: 'GET' });
+		if (url.searchParams.get('fresh') !== '1' && cache) {
+			const hit = await cache.match(cacheReq);
+			if (hit) return hit;
+		}
 		const rawDays = Number(url.searchParams.get('days') || 30);
 		const days = Number.isFinite(rawDays) ? Math.max(1, Math.min(365, Math.floor(rawDays))) : 30;
-		return jsonRes(await queryStats(env.DB, days));
+		const res = jsonRes(await queryStats(env.DB, days), 200, { 'Cache-Control': 'public, max-age=60' });
+		if (cache) cache.put(cacheReq, res.clone()).catch(() => {});
+		return res;
 	}
 
 	// --- REPOSITORIO: FAIL-OPEN 100% ---

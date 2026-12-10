@@ -374,8 +374,14 @@
 
         <section class="card">
             <h2>How to use this repository</h2>
+
+            <p style="color: var(--text-muted); margin-top: -6px;">
+                Setup takes about two minutes. First, add the Inled repository to your system using the commands for your distribution below.
+                Then install <strong>AppInstall</strong>, our app store, and use it to install and update Inled apps from now on.
+            </p>
             
             <h3>Ubuntu / Debian (APT)</h3>
+            <p>Copy these commands into a terminal, one block at a time. They download our signing key, tell your system where to find our packages, and refresh the package list.</p>
             <pre><code># 1. Download the GPG key
 wget -qO- https://apt.inled.es/archive.key | gpg --dearmor | sudo tee /usr/share/keyrings/inled-archive-keyring.gpg > /dev/null
 
@@ -385,8 +391,11 @@ echo "deb [signed-by=/usr/share/keyrings/inled-archive-keyring.gpg] https://apt.
 # Or for Unstable / Testing:
 # echo "deb [signed-by=/usr/share/keyrings/inled-archive-keyring.gpg] https://apt.inled.es unstable main" | sudo tee /etc/apt/sources.list.d/inled.list
 
-# 3. Update and install
-sudo apt update</code></pre>
+# 3. Update the package list
+sudo apt update
+
+# 4. Install AppInstall
+sudo apt install appinstall</code></pre>
 
         <div class="alert alert-warning">
                 <strong>Issues with apt update?</strong><br>
@@ -394,6 +403,7 @@ sudo apt update</code></pre>
             </div>
 
             <h3>Fedora / RHEL / CentOS (DNF/YUM)</h3>
+            <p>Copy this command into a terminal. It creates the repository configuration, then you can install AppInstall and any other Inled package.</p>
             <pre><code># Create the config file
 sudo tee /etc/yum.repos.d/inled.repo &lt;&lt;EOF
 [inled]
@@ -405,10 +415,14 @@ repo_gpgcheck=1
 gpgkey=https://apt.inled.es/archive.key
 EOF
 
-# Install packages
+# Install AppInstall
+sudo dnf install appinstall
+
+# Install any other Inled package
 sudo dnf install &lt;package&gt;</code></pre>
 
             <h3>Arch Linux (Pacman)</h3>
+            <p>Add the repository to your Pacman configuration, import our signing key, refresh the package database, then install AppInstall.</p>
             <pre><code># 1. Add the repository to /etc/pacman.conf
 #    (For Stable branch, default):
 grep -q '^\[inled\]' /etc/pacman.conf || sudo tee -a /etc/pacman.conf &lt;&lt;EOF
@@ -430,12 +444,22 @@ sudo pacman-key --lsign-key &lt;KEY_ID&gt;
 # 3. Update the package database
 sudo pacman -Sy
 
-# 4. Install any package from the repository
+# 4. Install AppInstall
+sudo pacman -S appinstall
+
+# Install any other package from the repository
 sudo pacman -S &lt;package&gt;</code></pre>
 
             <div class="alert alert-info">
                 <strong>Key missing after reboot?</strong><br>
                 If you use PearOS or a version of Arch with an ephemeral filesystem, you can use <code>SigLevel = Optional TrustAll</code> in step 1 to avoid importing the key on every boot (less secure, but functional).
+            </div>
+
+            <h3>Install Inled apps with AppInstall</h3>
+            <p>Once the repository is set up, you no longer need the terminal. Open <strong>AppInstall</strong> from your applications menu: it shows every app in this repository, installs it for you, and keeps it up to date.</p>
+            <div class="alert alert-info">
+                <strong>Recommended: use AppInstall</strong><br>
+                AppInstall is our app store and the easiest way to install Inled apps. You can also install packages directly with your distribution's package manager (for example <code>sudo apt install &lt;package&gt;</code>), but AppInstall handles downloads, updates and dependencies automatically.
             </div>
         </section>
 

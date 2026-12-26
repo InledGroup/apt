@@ -32,6 +32,7 @@ concurrency:
 jobs:
   update-repo:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -64,8 +65,10 @@ jobs:
 
       - name: Import GPG Key
         id: gpg
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
         run: |
-          if [ -z "${{ secrets.GPG_PRIVATE_KEY }}" ]; then
+          if [ -z "$GPG_PRIVATE_KEY" ]; then
             echo "Generating temporary GPG key..."
             echo "%no-protection" > gpg-key-gen
             echo "Key-Type: RSA" >> gpg-key-gen
@@ -76,7 +79,7 @@ jobs:
             echo "%commit" >> gpg-key-gen
             gpg --batch --generate-key gpg-key-gen
           else
-            echo "${{ secrets.GPG_PRIVATE_KEY }}" | gpg --batch --import
+            printf '%s\n' "$GPG_PRIVATE_KEY" | gpg --batch --import
           fi
           # Export fingerprint
           FPR=$(gpg --list-secret-keys --with-colons | grep '^fpr:' | head -1 | cut -d: -f10)
@@ -88,11 +91,13 @@ jobs:
         if: github.event_name == 'repository_dispatch' || (github.event_name == 'workflow_dispatch' && github.event.inputs.package_url != '')
         env:
           CLIENT_PAYLOAD: ${{ toJson(github.event.client_payload) }}
+          INPUT_PACKAGE_URL: ${{ github.event.inputs.package_url }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           mkdir -p incoming
           find incoming -maxdepth 1 -type f | sort > /tmp/incoming-before.txt
 
-          if [ "${{ github.event_name }}" == "repository_dispatch" ]; then
+          if [ "$EVENT_NAME" == "repository_dispatch" ]; then
             echo "Processing dispatch payload..."
             PAYLOAD_OBJ=$(echo "$CLIENT_PAYLOAD" | jq 'if type == "string" then fromjson else . end')
             URLS_LIST=$(echo "$PAYLOAD_OBJ" | jq -r '.package_urls // empty')
@@ -114,7 +119,7 @@ jobs:
               fi
             done
           else
-            URL="${{ github.event.inputs.package_url }}"
+            URL="$INPUT_PACKAGE_URL"
             URL=$(echo "$URL" | xargs)
             FILENAME=$(basename "$URL")
             echo "Downloading $URL..."
@@ -126,6 +131,7 @@ jobs:
           echo "New packages detected: $(wc -l < /tmp/new-packages.txt)"
 
       - name: Prune and Sync Release Assets
+        if: github.event_name != 'pull_request'
         run: |
           python3 prune-release.py --repo "${{ github.repository }}" --tag packages --incoming incoming
         env:
@@ -137,18 +143,21 @@ jobs:
           export RELEASE_URL="https://github.com/${{ github.repository }}/releases/download/${RELEASE_TAG}"
           export GPG_FINGERPRINT="${{ steps.gpg.outputs.fingerprint }}"
           
-          PAYLOAD_OBJ=$(echo '${{ toJson(github.event.client_payload) }}' | jq 'if type == "string" then fromjson else . end' 2>/dev/null || echo "{}")
+          PAYLOAD_OBJ=$(printf '%s' "$CLIENT_PAYLOAD" | jq 'if type == "string" then fromjson else . end' 2>/dev/null || echo "{}")
           export DISTRIBUTION=$(echo "$PAYLOAD_OBJ" | jq -r '.branch // empty')
           if [ -z "$DISTRIBUTION" ] || [ "$DISTRIBUTION" == "null" ]; then
-            export DISTRIBUTION="${{ github.event.inputs.branch || 'stable' }}"
+            export DISTRIBUTION="${INPUT_BRANCH:-stable}"
           fi
           echo "Updating repository for distribution branch: $DISTRIBUTION"
           
           ./update-repo.sh
         env:
           RELEASE_URL: https://github.com/${{ github.repository }}/releases/download/packages
+          CLIENT_PAYLOAD: ${{ toJson(github.event.client_payload) }}
+          INPUT_BRANCH: ${{ github.event.inputs.branch }}
 
       - name: Upload new packages to GitHub Release
+        if: github.event_name != 'pull_request'
         run: |
           shopt -s nullglob
           files_to_upload=()
@@ -216,6 +225,7 @@ jobs:
           retention-days: 1
 
       - name: Deploy to Cloudflare Pages (production)
+        if: github.event_name != 'pull_request'
         # Sin --branch: wrangler despliega sobre la rama de producción del
         # proyecto. Con `--branch main` el deployment quedaba como *preview*
         # y apt.inled.es seguía sirviendo el deployment anterior (índice
@@ -226,6 +236,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
       - name: Verify production index is up to date
+        if: github.event_name != 'pull_request'
         # Si el deployment no llega a producción, el .deb nuevo está en el pool
         # (302 al release) pero el índice sigue anuncia la versión vieja: apt
         # instala el paquete antiguo sin avisar. Esto lo hace fallar visible.

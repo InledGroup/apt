@@ -19,6 +19,7 @@ concurrency:
 jobs:
   promote:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -48,8 +49,10 @@ jobs:
 
       - name: Import GPG Key
         id: gpg
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
         run: |
-          if [ -z "${{ secrets.GPG_PRIVATE_KEY }}" ]; then
+          if [ -z "$GPG_PRIVATE_KEY" ]; then
             echo "%no-protection" > gpg-key-gen
             echo "Key-Type: RSA" >> gpg-key-gen
             echo "Key-Length: 4096" >> gpg-key-gen
@@ -59,16 +62,17 @@ jobs:
             echo "%commit" >> gpg-key-gen
             gpg --batch --generate-key gpg-key-gen
           else
-            echo "${{ secrets.GPG_PRIVATE_KEY }}" | gpg --batch --import
+            printf '%s\n' "$GPG_PRIVATE_KEY" | gpg --batch --import
           fi
           FPR=$(gpg --list-secret-keys --with-colons | grep '^fpr:' | head -1 | cut -d: -f10)
           echo "fingerprint=$FPR" >> $GITHUB_OUTPUT
 
       - name: Run Package Promotion
         run: |
-          python3 promote-package.py "${{ github.event.inputs.package_name }}"
+          python3 promote-package.py "$PACKAGE_NAME"
         env:
           GH_TOKEN: ${{ github.token }}
+          PACKAGE_NAME: ${{ github.event.inputs.package_name }}
 
       - name: Update repository metadata
         run: |

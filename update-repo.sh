@@ -223,24 +223,15 @@ fi
 
 # Generate redirects for all active RPM and Arch packages from current_assets.txt + incoming
 emit_arch_redirects() {
+    # Cloudflare Pages ignores _redirects beyond 2000 static rules (then every package answers with the
+    # web page). Keep it to the 4 directories pacman uses (x86_64 only, no aarch64 builds exist) and
+    # no extra rules for .sig files (the release has none; a real .sig asset gets its own call).
     local asset="$1"
     local rel_url="$2"
     echo "/arch/$asset $rel_url/$asset 302" >> "$REDIRECTS_TMP"
     echo "/arch/x86_64/$asset $rel_url/$asset 302" >> "$REDIRECTS_TMP"
-    echo "/arch/aarch64/$asset $rel_url/$asset 302" >> "$REDIRECTS_TMP"
     echo "/arch/stable/x86_64/$asset $rel_url/$asset 302" >> "$REDIRECTS_TMP"
-    echo "/arch/stable/aarch64/$asset $rel_url/$asset 302" >> "$REDIRECTS_TMP"
     echo "/arch/unstable/x86_64/$asset $rel_url/$asset 302" >> "$REDIRECTS_TMP"
-    echo "/arch/unstable/aarch64/$asset $rel_url/$asset 302" >> "$REDIRECTS_TMP"
-    if [[ "$asset" != *.sig ]]; then
-        echo "/arch/$asset.sig $rel_url/$asset.sig 302" >> "$REDIRECTS_TMP"
-        echo "/arch/x86_64/$asset.sig $rel_url/$asset.sig 302" >> "$REDIRECTS_TMP"
-        echo "/arch/aarch64/$asset.sig $rel_url/$asset.sig 302" >> "$REDIRECTS_TMP"
-        echo "/arch/stable/x86_64/$asset.sig $rel_url/$asset.sig 302" >> "$REDIRECTS_TMP"
-        echo "/arch/stable/aarch64/$asset.sig $rel_url/$asset.sig 302" >> "$REDIRECTS_TMP"
-        echo "/arch/unstable/x86_64/$asset.sig $rel_url/$asset.sig 302" >> "$REDIRECTS_TMP"
-        echo "/arch/unstable/aarch64/$asset.sig $rel_url/$asset.sig 302" >> "$REDIRECTS_TMP"
-    fi
 }
 
 if [ -f "current_assets.txt" ]; then
@@ -268,6 +259,12 @@ shopt -u nullglob
 # Deduplicate and sort redirects
 sort -u "$REDIRECTS_TMP" > "$REDIRECTS_FILE"
 rm -f "$REDIRECTS_TMP"
+REDIRECT_COUNT=$(wc -l < "$REDIRECTS_FILE")
+echo "Redirect rules: $REDIRECT_COUNT (Cloudflare Pages limit: 2000)"
+if [ "$REDIRECT_COUNT" -gt 1900 ]; then
+    echo "::error::_redirects has $REDIRECT_COUNT rules; Cloudflare Pages ignores everything above 2000 and every package would answer with the web page. Prune old assets (prune-release.py)."
+    exit 1
+fi
 
 # Create _headers for Cloudflare Pages
 cat <<EOF > public/_headers

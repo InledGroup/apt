@@ -72,6 +72,53 @@ function parseRefererHost(request) {
 	}
 }
 
+// D1 gratuito: 100k filas escritas/día por cuenta. Las descargas de paquetes y altas
+// de repo se acumulan en el isolate y se vuelcan como mucho cada 2 min.
+const FLUSH_INTERVAL_MS = 120000;
+const FLUSH_MAX_KEYS = 100;
+const pendingSetup = new Map();
+const pendingPkgs = new Map();
+let lastFlush = 0;
+
+async function flushApt(db) {
+	const setup = [...pendingSetup.values()];
+	const pkgs = [...pendingPkgs.values()];
+	pendingSetup.clear();
+	pendingPkgs.clear();
+	lastFlush = Date.now();
+	const stmts = [];
+	for (const r of setup) {
+		stmts.push(
+			db
+				.prepare(
+					`INSERT INTO apt_setup_daily (day, file_name, client_type, referer_host, country, count)
+					 VALUES (?, ?, ?, ?, ?, ?)
+					 ON CONFLICT(day, file_name, client_type, referer_host, country) DO UPDATE SET count = count + excluded.count`
+				)
+				.bind(r.day, r.fileName, r.clientType, r.refHost, r.country, r.n)
+		);
+	}
+	for (const r of pkgs) {
+		stmts.push(
+			db
+				.prepare(
+					`INSERT INTO apt_package_daily (day, package_name, version, arch, ext, source_type, branch, country, downloads)
+					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+					 ON CONFLICT(day, package_name, version, arch, source_type, branch, country) DO UPDATE SET
+					   downloads = downloads + excluded.downloads`
+				)
+				.bind(r.day, r.name, r.version, r.arch, r.ext, r.sourceType, r.branch, r.country, r.n)
+		);
+	}
+	for (let i = 0; i < stmts.length; i += 90) await db.batch(stmts.slice(i, i + 90));
+}
+
+async function maybeFlushApt(db) {
+	if (Date.now() - lastFlush >= FLUSH_INTERVAL_MS || pendingSetup.size + pendingPkgs.size >= FLUSH_MAX_KEYS) {
+		await flushApt(db);
+	}
+}
+
 async function recordAptRequest(db, env, request, pathname) {
 	if (!db) return;
 
@@ -94,14 +141,11 @@ async function recordAptRequest(db, env, request, pathname) {
 					: 'browser';
 		const refHost = parseRefererHost(request);
 		const fileName = pathname.split('/').pop() || 'archive.key';
-		await db
-			.prepare(
-				`INSERT INTO apt_setup_daily (day, file_name, client_type, referer_host, country, count)
-				 VALUES (?, ?, ?, ?, ?, 1)
-				 ON CONFLICT(day, file_name, client_type, referer_host, country) DO UPDATE SET count = count + 1`
-			)
-			.bind(day, fileName, clientType, refHost, country)
-			.run();
+		const sKey = `${day}|${fileName}|${clientType}|${refHost}|${country}`;
+		const sRow = pendingSetup.get(sKey) || { day, fileName, clientType, refHost, country, n: 0 };
+		sRow.n++;
+		pendingSetup.set(sKey, sRow);
+		await maybeFlushApt(db);
 		return;
 	}
 
@@ -144,17 +188,15 @@ async function recordAptRequest(db, env, request, pathname) {
 		const branch = detectBranch(pathname);
 		const sourceType = isMgr ? 'pkg_manager' : 'web_download';
 
-		const stmts = [
-			db
-				.prepare(
-					`INSERT INTO apt_package_daily (day, package_name, version, arch, ext, source_type, branch, country, downloads)
-					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
-					 ON CONFLICT(day, package_name, version, arch, source_type, branch, country) DO UPDATE SET
-					   downloads = downloads + 1`
-				)
-				.bind(day, parsed.name, parsed.version, parsed.arch, parsed.ext, sourceType, branch, country),
-		];
+		const pKey = `${day}|${parsed.name}|${parsed.version}|${parsed.arch}|${sourceType}|${branch}|${country}`;
+		const pRow =
+			pendingPkgs.get(pKey) ||
+			{ day, name: parsed.name, version: parsed.version, arch: parsed.arch, ext: parsed.ext, sourceType, branch, country, n: 0 };
+		pRow.n++;
+		pendingPkgs.set(pKey, pRow);
+		await maybeFlushApt(db);
 
+		const stmts = [];
 		if (isMgr) {
 			const manager = detectManager(ua, pathname);
 			const machineHash = await anonHash(secret, `${ip}|${ua}|${day}`);
@@ -171,7 +213,7 @@ async function recordAptRequest(db, env, request, pathname) {
 			);
 		}
 
-		await db.batch(stmts);
+		if (stmts.length) await db.batch(stmts);
 	}
 }
 
